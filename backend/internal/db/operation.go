@@ -12,7 +12,9 @@ import "context"
 //   - Document values passed in are not modified; nil is an empty document;
 //   - methods that write several records keep going after a failed write
 //     and return all failures joined (errors.Join), exactly like the code they
-//     replace, unless their comment says they stop at the first error.
+//     replace, unless their comment says they stop at the first error. An
+//     implementation with transactions (PostgreSQL) stores all of them or
+//     none instead, and returns the first failure.
 type WebconsoleDbOperation interface {
 	WebconsoleSubscriberOperation
 	WebconsoleChargingOperation
@@ -41,6 +43,11 @@ type WebconsoleSubscriberOperation interface {
 
 	// CreateSubscriber writes a subscriber. Like the code it replaces, it
 	// upserts: an existing subscriber is overwritten, not rejected.
+	//
+	// RechargeEvents depend on where PCF keeps the ratingGroup. With MongoDB,
+	// PCF writes it into the charging record webconsole wrote, so a new quota
+	// on that record is reported. With PostgreSQL, PCF copies the record per
+	// session and webconsole only rewrites its own record: no event.
 	CreateSubscriber(ctx context.Context, sub *SubscriberWrite) ([]RechargeEvent, error)
 	// ReplaceSubscriber removes the flow rules, QoS flows and charging data of
 	// the subscriber, then writes it like CreateSubscriber.
@@ -77,7 +84,10 @@ type WebconsoleSubscriberOperation interface {
 }
 
 // WebconsoleChargingOperation covers reads of policyData.ues.chargingData
-// (written by CreateSubscriber / ReplaceSubscriber, PCF and CHF).
+// (written by CreateSubscriber / ReplaceSubscriber, PCF and CHF). Records
+// without ratingGroup are what webconsole wrote; PCF gives a record a
+// ratingGroup (in place with MongoDB, on a copy with PostgreSQL) when a
+// session starts, and CHF updates its quota.
 type WebconsoleChargingOperation interface {
 	// ListChargingData returns the records of chargingMethod that have no
 	// ratingGroup yet (field missing or null).
